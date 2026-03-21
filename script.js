@@ -1,10 +1,12 @@
 /* =========================================
-   PHASE 4: DATA PERSISTENCE
+   PHASE 1: INITIALIZATION & DATA PERSISTENCE
    ========================================= */
 const STORAGE_KEY = 'ipt_demo_final_v5'; 
 
+// Gamiton gihapon nato ni para sa Employees, Departments, ug Requests.
+// Pero ang Authentication (Login/Register) adto na sa Node.js Backend!
 let db = {
-    accounts: [],
+    accounts: [], 
     departments: [],
     employees: [],
     requests: []
@@ -30,10 +32,12 @@ function loadFromStorage() {
     } else {
         seedData();
     }
-    const storedEmail = localStorage.getItem('auth_token');
-    if (storedEmail) {
-        const user = db.accounts.find(u => u.email === storedEmail);
-        if (user) setAuthState(true, user);
+    
+    // I-check kung naka-login na ba daan ang user (Gamit ang VIP Token)
+    const token = sessionStorage.getItem('authToken');
+    const storedUser = sessionStorage.getItem('currentUser');
+    if (token && storedUser) {
+        setAuthState(true, JSON.parse(storedUser));
     }
 }
 
@@ -42,10 +46,6 @@ function saveToStorage() {
 }
 
 function seedData() {
-    db.accounts.push({
-        firstName: "Admin", lastName: "User", email: "ucadmin@gmail.com",
-        password: "waypassword", role: "Admin", verified: true
-    });
     db.departments.push(
         { name: "Engineering", description: "Software team" },
         { name: "HR", description: "Human Resources" }
@@ -54,7 +54,7 @@ function seedData() {
 }
 
 /* =========================================
-   PHASE 2: ROUTING
+   PHASE 2: ROUTING & NAVIGATION
    ========================================= */
 window.addEventListener('hashchange', handleRouting);
 
@@ -66,12 +66,14 @@ function handleRouting() {
     const protectedRoutes = ['profile', 'requests'];
     const adminRoutes = ['employees', 'accounts', 'departments'];
 
+    // Kung gusto mo-sulod sa protected pero walay account, i-labay sa login
     if ((protectedRoutes.includes(path) || adminRoutes.includes(path)) && !currentUser) {
         navigateTo('login');
         return;
     }
 
-    if (adminRoutes.includes(path) && currentUser && currentUser.role !== 'Admin') {
+    // Kung mo-sulod sa admin page pero User ra, i-block!
+    if (adminRoutes.includes(path) && currentUser && currentUser.role.toLowerCase() !== 'admin') {
         alert("Access Denied: Admins only.");
         navigateTo('home');
         return;
@@ -93,75 +95,82 @@ function navigateTo(route) {
 }
 
 /* =========================================
-   PHASE 3: AUTH (VERIFICATION FIX)
+   PHASE 3: REAL BACKEND AUTHENTICATION (API)
    ========================================= */
-document.getElementById('register-form').addEventListener('submit', (e) => {
+
+// --- REGISTER ---
+document.getElementById('register-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const first = document.getElementById('reg-first').value;
-    const last = document.getElementById('reg-last').value;
     const email = document.getElementById('reg-email').value;
     const pass = document.getElementById('reg-pass').value;
 
-    if (db.accounts.find(u => u.email === email)) {
-        alert("Email already exists!");
-        return;
-    }
-    db.accounts.push({ firstName: first, lastName: last, email, password: pass, role: "User", verified: false });
-    saveToStorage();
-    localStorage.setItem('unverified_email', email);
-    navigateTo('verify-email');
-});
+    try {
+        const response = await fetch('http://localhost:3000/api/register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: email, password: pass, role: 'user' })
+        });
 
+        const data = await response.json();
+
+        if (response.ok) {
+            localStorage.setItem('unverified_email', email);
+            navigateTo('verify-email');
+        } else {
+            alert("Registration failed: " + data.error);
+        }
+    } catch (err) {
+        alert('Network error - Is your backend server running on port 3000?');
+    }
+});
 
 function simulateEmailVerification() {
     const email = localStorage.getItem('unverified_email');
-    
-    if (!email) {
-        alert("No pending verification found.");
-        navigateTo('login');
-        return;
-    }
+    if (!email) { alert("No pending verification found."); navigateTo('login'); return; }
 
-    const user = db.accounts.find(u => u.email === email);
-    if (user) {
-        user.verified = true;
-        saveToStorage();
-        localStorage.removeItem('unverified_email');
-
-        // Update Text: Added the Green Check ✅ back here
-        const msgDiv = document.getElementById('verify-message');
-        if(msgDiv) msgDiv.innerHTML = "<strong>✅ Email verified! You may now log in.</strong>";
-        
-        // Disable Simulate Button
-        const simBtn = document.getElementById('btn-simulate');
-        if(simBtn) {
-            simBtn.innerText = "Verified";
-            simBtn.disabled = true;
-        }
-
-        // Enable Login Button
-        const loginBtn = document.getElementById('btn-login-link');
-        if(loginBtn) {
-            loginBtn.classList.remove('disabled');
-            loginBtn.classList.remove('btn-outline-secondary');
-            loginBtn.classList.add('btn-success');
-        }
-    }
+    localStorage.removeItem('unverified_email');
+    const msgDiv = document.getElementById('verify-message');
+    if(msgDiv) msgDiv.innerHTML = "<strong>✅ Email verified! You may now log in.</strong>";
+    const simBtn = document.getElementById('btn-simulate');
+    if(simBtn) { simBtn.innerText = "Verified"; simBtn.disabled = true; }
+    const loginBtn = document.getElementById('btn-login-link');
+    if(loginBtn) { loginBtn.classList.remove('disabled'); loginBtn.classList.remove('btn-outline-secondary'); loginBtn.classList.add('btn-success'); }
 }
 
-document.getElementById('login-form').addEventListener('submit', (e) => {
+// --- LOGIN ---
+document.getElementById('login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const email = document.getElementById('login-email').value;
     const pass = document.getElementById('login-pass').value;
-    const user = db.accounts.find(u => u.email === email && u.password === pass);
 
-    if (user) {
-        if (!user.verified) { alert("Please verify email."); return; }
-        localStorage.setItem('auth_token', email);
-        setAuthState(true, user);
-        navigateTo('profile');
-    } else {
-        alert("Invalid credentials.");
+    try {
+        const response = await fetch('http://localhost:3000/api/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: email, password: pass })
+        });
+
+        const data = await response.json();
+
+        if (response.ok) {
+            // Save token (VIP Wristband) sa sessionStorage
+            sessionStorage.setItem('authToken', data.token);
+            
+            const loggedInUser = {
+                firstName: data.user.username,
+                lastName: "",
+                email: data.user.username,
+                role: data.user.role 
+            };
+            
+            sessionStorage.setItem('currentUser', JSON.stringify(loggedInUser));
+            setAuthState(true, loggedInUser);
+            navigateTo('profile');
+        } else {
+            alert('Login failed: ' + data.error);
+        }
+    } catch (err) {
+        alert('Network error - Is your backend server running on port 3000?');
     }
 });
 
@@ -170,9 +179,15 @@ function setAuthState(isAuth, user) {
     if (isAuth) {
         document.body.classList.remove('not-authenticated');
         document.body.classList.add('authenticated');
-        document.getElementById('navUserDropdown').textContent = user.firstName;
-        if (user.role === 'Admin') document.body.classList.add('is-admin');
-        else document.body.classList.remove('is-admin');
+        let displayName = user.firstName;
+        if(displayName.includes('@')) displayName = displayName.split('@')[0];
+        document.getElementById('navUserDropdown').textContent = displayName;
+        
+        if (user.role.toLowerCase() === 'admin') {
+            document.body.classList.add('is-admin');
+        } else {
+            document.body.classList.remove('is-admin');
+        }
     } else {
         currentUser = null;
         document.body.classList.add('not-authenticated');
@@ -182,24 +197,54 @@ function setAuthState(isAuth, user) {
 }
 
 function logout() {
-    localStorage.removeItem('auth_token');
+    sessionStorage.removeItem('authToken');
+    sessionStorage.removeItem('currentUser');
     setAuthState(false, null);
     navigateTo('home');
 }
 
 /* =========================================
-   PHASE 5: PROFILE
+   PHASE 4: PROFILE & SECURE ROUTE TESTING
    ========================================= */
 function renderProfile() {
     if (!currentUser) return;
+    
+    const displayRole = currentUser.role.charAt(0).toUpperCase() + currentUser.role.slice(1);
+
     document.getElementById('profile-card').innerHTML = `
         <div class="mb-3">
             <h4>${currentUser.firstName} ${currentUser.lastName}</h4>
             <p class="mb-1"><strong>Email:</strong> ${currentUser.email}</p>
-            <p class="mb-3"><strong>Role:</strong> <span class="badge bg-info">${currentUser.role}</span></p>
-            <button class="btn btn-outline-primary" onclick="prepareEditProfile()">Edit Profile</button>
+            <p class="mb-3"><strong>Role:</strong> <span class="badge bg-info">${displayRole}</span></p>
+            <button class="btn btn-outline-primary me-2" onclick="prepareEditProfile()">Edit Profile</button>
+            
+            <button class="btn btn-danger" onclick="testAdminRoute()">🕵️‍♂️ Test Admin Route</button>
         </div>
     `;
+}
+
+//  Shortcut para sa VIP Wristband (Token)
+function getAuthHeader() {
+    const token = sessionStorage.getItem('authToken');
+    return token ? { 'Authorization': `Bearer ${token}` } : {};
+}
+
+// Function para ma-test ang Admin Route didto sa Backend gamit ang getAuthHeader()
+async function testAdminRoute() {
+    try {
+        const res = await fetch('http://localhost:3000/api/admin/dashboard', {
+            headers: getAuthHeader() // Gitawag nato ang shortcut function dinhi
+        });
+
+        if (res.ok) {
+            const data = await res.json();
+            alert("✅ SUCCESS: " + data.message + "\n\nData: " + data.data);
+        } else {
+            alert("❌ BLOCKED: Access denied!");
+        }
+    } catch (err) {
+        alert("Network error!");
+    }
 }
 
 function prepareEditProfile() {
@@ -212,26 +257,18 @@ function prepareEditProfile() {
 if(document.getElementById('edit-profile-form')) {
     document.getElementById('edit-profile-form').addEventListener('submit', (e) => {
         e.preventDefault();
-        const newFirst = document.getElementById('prof-first').value;
-        const newLast = document.getElementById('prof-last').value;
-        const userIndex = db.accounts.findIndex(u => u.email === currentUser.email);
-        
-        if (userIndex !== -1) {
-            db.accounts[userIndex].firstName = newFirst;
-            db.accounts[userIndex].lastName = newLast;
-            currentUser.firstName = newFirst;
-            currentUser.lastName = newLast;
-            saveToStorage();
-            renderProfile(); 
-            document.getElementById('navUserDropdown').textContent = newFirst; 
-            bootstrap.Modal.getOrCreateInstance(document.getElementById('profileModal')).hide();
-            alert("Profile updated!");
-        }
+        currentUser.firstName = document.getElementById('prof-first').value;
+        currentUser.lastName = document.getElementById('prof-last').value;
+        sessionStorage.setItem('currentUser', JSON.stringify(currentUser));
+        renderProfile(); 
+        document.getElementById('navUserDropdown').textContent = currentUser.firstName; 
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('profileModal')).hide();
+        alert("Profile updated locally!");
     });
 }
 
 /* =========================================
-   PHASE 6: ADMIN CRUD
+   PHASE 5: ADMIN CRUD (Local Simulation)
    ========================================= */
 
 // ACCOUNTS
@@ -416,7 +453,7 @@ function deleteDepartment(i) {
 }
 
 /* =========================================
-   PHASE 7: REQUESTS
+   PHASE 6: REQUESTS
    ========================================= */
 function renderRequests() {
     const myRequests = db.requests.filter(r => r.employeeEmail === currentUser.email);
